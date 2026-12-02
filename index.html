@@ -60,7 +60,11 @@ main{max-width:1440px;margin:0 auto;padding:20px 28px 40px}
 .card .u{font-size:13px;font-weight:500;color:var(--muted);margin-left:4px}
 .card .n{font-size:12px;color:var(--muted);margin-top:4px}
 .card.na .v{font-size:16px;color:var(--bad);font-weight:600}
-.card.extra::before{background:var(--ppto)}
+.card.cf::before{background:var(--real)}
+.card.pp::before{background:var(--ppto)}
+.card.mix::before{background:linear-gradient(var(--real) 50%,var(--ppto) 50%)}
+.legend{grid-column:1/-1;display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin:0 0 8px 2px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
 .pos{color:var(--bad)} .neg{color:var(--good)}
 .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:16px}
 .full{margin-bottom:16px}
@@ -255,6 +259,8 @@ const Core = (() => {
       const mcs = []; for (let c = 0; c < lastCol; c++) if (monthOf(grid[hr][c], true)) mcs.push(c);
       first = mcs[0]; last = mcs[mcs.length-1]; start = monthOf(grid[hr][first], true);
       for (let c = 0; c < first; c++) if (/anterior/.test(norm(grid[hr][c]))) antCol = c;
+      // columna previa al primer mes ("Pagos anteriores" / "anteriores"): Google puede mandar el título vacío
+      if (antCol < 0 && first - 1 >= 1) { const h0 = grid[hr][first-1]; if (h0 == null || h0 === '' || /anterior/.test(norm(h0))) antCol = first - 1; }
     } else if (layout) {
       hr = layout.headerRow; first = layout.first; last = layout.last; antCol = layout.antCol ?? -1; start = { m: layout.startM, y: layout.startY };
       out.notes.push('No se pudieron leer los encabezados de meses; se usó la ubicación estándar de las columnas.');
@@ -287,7 +293,7 @@ const Core = (() => {
         const hasAnyNum = out.months.some(mc => parseNum(row[mc.c]) != null) || total != null;
         if (!hasAnyNum) { section = label; continue; }
       }
-      out.rows.push({ r, label, n: norm(label), lvl, indent: Math.min(indent, 8), months, total, section, children: [], parent: null });
+      out.rows.push({ r, cells: row, label, n: norm(label), lvl, indent: Math.min(indent, 8), months, total, section, children: [], parent: null });
     }
     buildHierarchy(out);
     // signo (egresos cargados en negativo)
@@ -364,7 +370,9 @@ const Core = (() => {
           const kids = rows.slice(i+1, i+1+k); if (kids.length < k) break;
           if (kids.some(z => z.parent || z.isGrand || z.children.length)) break;
           const s = pv.map((_, j) => kids.reduce((a, z) => a + vec(z, sh)[j], 0));
-          if (close(s, pv)) { setParent(p, kids); i += k; break; }
+          const tP = pv[pv.length-1], tS = s[s.length-1];
+          const totOk = tP !== 0 && Math.abs(tS - tP) <= Math.max(0.02, Math.abs(tP) * 0.0002); // basta con que coincida la columna total/ha
+          if (close(s, pv) || totOk) { setParent(p, kids); i += k; break; }
         }
       }
     }
@@ -396,6 +404,7 @@ const Core = (() => {
         const n = norm(v); if (!test(n, norm((row||[]).filter(z => typeof z === 'string').join(' ')))) continue;
         let val = null, vc = null;
         for (let k = c+1; k < row.length; k++) { const p = parseNum(row[k]); if (p != null && p !== 0) { val = p; vc = k; break; } }
+        if (val == null && c > 0) { const left = parseNum(row[c-1]); if (left != null && left !== 0) { val = left; vc = c-1; } }
         if (val == null) { const below = parseNum((grid[r+1]||[])[c]); if (below != null && below !== 0) { val = below; vc = c; } }
         res.push({ r, c, label: v.trim(), n, value: val, vc, row });
       }
@@ -411,7 +420,7 @@ if (typeof module !== 'undefined') module.exports = Core;
 <!-- ====================== APLICACIÓN ====================== -->
 <script>
 (() => {
-const DEFAULTS = { sheetId:'1mDz8tjEzngy_GTOSJHsD5C6v0JRRfHyaltcdGWC2-HA', gid:'1975049921', realName:'Cash Flow MANI', budgetName:'Presupuesto anual Mani', realLastCol:'Q', budgetLastCol:'R', refreshMin:5 };
+const DEFAULTS = { sheetId:'1mDz8tjEzngy_GTOSJHsD5C6v0JRRfHyaltcdGWC2-HA', gid:'1975049921', realName:'Cash Flow MANI', budgetName:'Presupuesto anual Mani', realLastCol:'Q', budgetLastCol:'R', budgetUsdCol:'Q', refreshMin:5 };
 const store = { get(k,d){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; }catch(e){ return d; } }, set(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} } };
 let cfg = Object.assign({}, DEFAULTS, store.get('mani_cfg', {}));
 let state = { model:null, selected:null, lineMode:'mensual', unit:'ha', source:'', loadedAt:null };
@@ -476,7 +485,7 @@ async function loadFromWorkbook(wb, label){
   const rl = Core.colIndex(cfg.realLastCol), bl = Core.colIndex(cfg.budgetLastCol);
   return buildModel(rn ? gridFromWs(wb.Sheets[rn], rl) : [], bn ? gridFromWs(wb.Sheets[bn], bl) : [], rl, bl, { rn, bn, label, notes });
 }
-function jsonpSheet(name, lastColLetter){
+function jsonpSheet(name, lastColLetter, range){
   return new Promise((resolve, reject) => {
     const cb = '__gsheet_' + Math.random().toString(36).slice(2);
     const sc = document.createElement('script');
@@ -487,7 +496,8 @@ function jsonpSheet(name, lastColLetter){
       if (!resp || resp.status === 'error') return reject(new Error((resp && resp.errors && resp.errors[0] && (resp.errors[0].detailed_message || resp.errors[0].message)) || 'Error de Google'));
       const tb = resp.table, grid = [];
       (tb.rows || []).forEach(row => grid.push((row.c || []).map(cell => {
-        if (!cell || cell.v == null) return null;
+        if (!cell) return null;
+        if (cell.v == null) return cell.f != null && cell.f !== '' ? String(cell.f) : null;
         const v = cell.v;
         if (typeof v === 'string') { const m = v.match(/^Date\((\d+),(\d+),(\d+)/); if (m) return new Date(+m[1], +m[2], +m[3], 12); }
         return v;
@@ -495,7 +505,7 @@ function jsonpSheet(name, lastColLetter){
       resolve(grid);
     };
     sc.onerror = () => { done(); reject(new Error('No se pudo contactar a Google')); };
-    sc.src = `https://docs.google.com/spreadsheets/d/${cfg.sheetId}/gviz/tq?tqx=out:json;responseHandler:${cb}&headers=0&range=A1:${lastColLetter}200&sheet=${encodeURIComponent(name)}&_=${Date.now()}`;
+    sc.src = `https://docs.google.com/spreadsheets/d/${cfg.sheetId}/gviz/tq?tqx=out:json;responseHandler:${cb}&headers=0&range=${range || 'A1:' + lastColLetter + '200'}&sheet=${encodeURIComponent(name)}&_=${Date.now()}`;
     document.head.appendChild(sc);
   });
 }
@@ -503,8 +513,16 @@ async function loadLive(){
   setStatus('', 'Sincronizando…');
   let e0 = null;
   try { // método principal: funciona abriendo el archivo con doble clic
-    const [g1, g2] = await Promise.all([jsonpSheet(cfg.realName, cfg.realLastCol), jsonpSheet(cfg.budgetName, cfg.budgetLastCol)]);
-    state.model = buildModel(g1, g2, Core.colIndex(cfg.realLastCol), Core.colIndex(cfg.budgetLastCol), { rn:cfg.realName, bn:cfg.budgetName, label:'Google Sheets (en vivo)', notes:[] });
+    const [g1, g2, g3, b1, b2] = await Promise.all([jsonpSheet(cfg.realName, cfg.realLastCol), jsonpSheet(cfg.budgetName, cfg.budgetLastCol), jsonpSheet(cfg.realName, '', 'A93:B95').catch(() => null),
+      jsonpSheet(cfg.realName, '', 'A2:B90').catch(() => null), jsonpSheet(cfg.budgetName, '', 'A2:B90').catch(() => null)]);
+    // columna B (Pagos anteriores / anteriores) pedida sola: así Google no descarta números por mezclarse con textos
+    // se ubica cada valor por el nombre del rubro (columna A), no por número de fila: Google omite las filas vacías
+    const lab = x => x && typeof x[0] === 'string' ? Core.norm(x[0]) : '';
+    const mergeB = (g, col) => { if (!col) return; let ptr = 0;
+      for (const row of col) { const L = lab(row), v = row && row[1]; if (!L || v == null || v === '') continue;
+        for (let r = ptr; r < g.length; r++) if (lab(g[r]) === L) { if (g[r][1] == null || g[r][1] === '') g[r][1] = v; ptr = r + 1; break; } } };
+    mergeB(g1, b1); mergeB(g2, b2);
+    state.model = buildModel(g1, g2, Core.colIndex(cfg.realLastCol), Core.colIndex(cfg.budgetLastCol), { rn:cfg.realName, bn:cfg.budgetName, label:'Google Sheets (en vivo)', notes:[], haGrid: g3 });
     state.source = 'live'; state.loadedAt = new Date();
     setStatus('live', 'En vivo · ' + state.loadedAt.toLocaleTimeString('es-AR', { hour:'2-digit', minute:'2-digit' }));
     render(); return;
@@ -571,7 +589,37 @@ function buildModel(realGrid, budGrid, rl, bl, meta){
   }
   // hectáreas para pasar los montos mensuales (U$S) a U$S/ha
   const haHit = [B.grid, R.grid].map(g => Core.findInGrid(g || [], n => /^(total )?(hectareas|has)( mani| totales?| sembradas?)?$/.test(n)).find(x => x.value)).find(Boolean);
-  if (haHit) { R.factor = B.factor = 1 / haHit.value; notes.push({ t:`Los montos mensuales (U$S) se pasan a U$S/ha dividiendo por ${haHit.value.toLocaleString('es-AR')} ha (fila “${haHit.label}”).` }); }
+  const empB = B.factor; // base real de la columna Total/ha del presupuesto (total/ha ÷ suma de meses)
+  const fHa = v => v.toLocaleString('es-AR', { maximumFractionDigits:2 });
+  if (haHit) R.factor = B.factor = 1 / haHit.value;
+  if (B.ok && empB && empB > 0 && empB < 1) {
+    const baseB = Math.round(100 / empB) / 100;
+    if (!haHit || Math.abs(baseB - haHit.value) / haHit.value > 0.002) {
+      B.factor = 1 / baseB;
+      notes.push({ t:`Presupuesto: la columna Total/ha está calculada sobre ${fHa(baseB)} ha${haHit ? ` (la fila “${haHit.label}” dice ${fHa(haHit.value)} ha)` : ''}. Los U$S totales del presupuesto se obtienen con esa base.` });
+    } else notes.push({ t:`Presupuesto: la columna Total/ha está calculada sobre ${fHa(haHit.value)} ha (fila “${haHit.label}”).` });
+  } else if (haHit) notes.push({ t:`Presupuesto: los montos mensuales (U$S) se pasan a U$S/ha dividiendo por ${fHa(haHit.value)} ha (fila “${haHit.label}”).` });
+  // hectáreas reales: filas al pie del Cash Flow
+  // pares número / nombre en A93:B95 (en cualquier orden de columnas)
+  const haGrid = meta.haGrid && meta.haGrid.length ? meta.haGrid : (R.grid || []).slice(92, 95);
+  const pairs = haGrid.map((row, i) => {
+    row = row || []; let label = null, value = null;
+    for (const v of row.slice(0, 3)) { const n = Core.parseNum(v); if (n != null && n !== 0 && value == null) value = n; else if (typeof v === 'string' && v.trim() && n == null && label == null) label = v.trim(); }
+    return value != null ? { label: label || `fila ${93 + i}`, n: Core.norm(label || ''), value } : null;
+  });
+  const byLbl = rx => pairs.find(x => x && rx.test(x.n));
+  const cfFind = rx => Core.findInGrid(R.grid || [], n => rx.test(n)).find(x => x.value);
+  const RX_T = /mensurad/, RX_S = /^(ha|has|hectareas)( en)? sociedad/, RX_O = /olega/;
+  let hT = byLbl(RX_T) || cfFind(RX_T), hS = byLbl(RX_S) || cfFind(RX_S), hO = byLbl(RX_O) || cfFind(RX_O);
+  if ((!hT || !hS || !hO) && pairs.some(Boolean)) { hT = hT || pairs[0]; hS = hS || pairs[1]; hO = hO || pairs[2]; notes.push({ t:'Hectáreas reales tomadas por posición de las celdas A93:B95 del Cash Flow.' }); }
+  let haR = null;
+  const fmtHa = v => v.toLocaleString('es-AR', { maximumFractionDigits:2 });
+  if (hT || (hO && hS)) {
+    haR = { total: hT ? hT.value : hO.value + hS.value, olega: hO ? hO.value : null, soc: hS ? hS.value : null, rows:{ hT, hO, hS } };
+    notes.push({ t:`Real (Cash Flow): U$S/ha = U$S ÷ ${fmtHa(haR.total)} ha${hT ? ` (fila “${hT.label}”)` : ' (Olega + sociedad)'}; Labores, Cosecha y Carretones ÷ ${haR.olega ? fmtHa(haR.olega) + ` ha (fila “${hO.label}”)` : 'hectáreas totales (no se encontró la fila de Olega sin sociedad)'}.` });
+    if (!hO) notes.push({ miss:true, t:'No se encontró en el Cash Flow la fila “Ha de Olega sin sociedad”.' });
+    if (!hS) notes.push({ miss:true, t:'No se encontró en el Cash Flow la fila “Ha en sociedad”.' });
+  } else if (R.ok) notes.push({ miss:true, t:'No se encontraron en el Cash Flow las filas “Ha mensuradas”, “Ha en sociedad” y “Ha de Olega sin sociedad” (celdas A93:B95). Mientras tanto, el real se pasa a U$S/ha con la columna U$S/ha de la hoja.' });
   else if (B.ok) notes.push({ t:'No se encontró la fila de hectáreas totales; los meses se pasan a U$S/ha con la relación total ÷ suma de meses.' });
   if (meta.rn) R.notes.forEach(t => notes.push({ t:'Cash flow: ' + t, miss:/No se encontró/.test(t) }));
   if (meta.bn) B.notes.forEach(t => notes.push({ t:'Presupuesto: ' + t, miss:/No se encontró/.test(t) }));
@@ -601,19 +649,36 @@ function buildModel(realGrid, budGrid, rl, bl, meta){
     if (onlyB.length) notes.push({ t:'Rubros del presupuesto sin equivalente en el cash flow: ' + onlyB.join(', ') });
     if (onlyR.length) notes.push({ t:'Rubros del cash flow sin equivalente en el presupuesto: ' + onlyR.join(', ') });
   }
-  return { R, B, months, rubros, notes, meta };
+  const antTot = sh => sh.ok && sh.months.some(m => m.key === 'Anteriores') ? rubros.reduce((a, it) => { const row = sh === R ? it.r : it.b; return a + (row && row.months.Anteriores ? row.months.Anteriores : 0); }, 0) : null;
+  const aR = antTot(R), aB = antTot(B), fU = v => v == null ? 'columna no encontrada' : 'U$S ' + Math.round(v).toLocaleString('es-AR');
+  notes.push({ t:`Pagos anteriores leídos — Cash Flow: ${fU(aR)} · Presupuesto: ${fU(aB)}.` });
+  if (aB && !aR) notes.push({ miss:true, t:'El Cash Flow no trajo valores en la columna de Pagos anteriores (B). Revisá que esas celdas tengan números y no texto.' });
+  return { R, B, months, rubros, notes, meta, haR, haB: haHit ? haHit.value : null };
 }
 
 /* ---------- cálculos ---------- */
+const OLEGA_RX = /^labores\b|^cosecha\b|carreton/;
+function realDiv(row){ const H = state.model.haR; const hit = x => x && OLEGA_RX.test(x.n); return (hit(row) || hit(row.parent)) && H.olega ? H.olega : H.total; }
+function rawSum(row, keys){ let s = 0; for (const k of keys) { const v = row.months[k]; if (v != null) s += v; } return s; }
+function realVal(row, keys, usd){
+  const sg = state.model.R.sign;
+  if (usd) return rawSum(row, keys) * sg;
+  if (row.children.length && row.children.some(c => realDiv(c) !== realDiv(row))) return row.children.reduce((a, c) => a + realVal(c, keys, false), 0);
+  return rawSum(row, keys) * sg / realDiv(row);
+}
+const useRealHa = sh => state.model && state.model.haR && sh === state.model.R;
 function val(row, sh, sel, all, usd){
   if (!row || !sh.ok) return null;
+  if (useRealHa(sh)) return realVal(row, (all || !sel) ? sh.months.map(m => m.key) : sel, usd);
+  // presupuesto en U$S totales de la campaña: columna Q (Total Campaña) de la planilla
+  if (usd && (all || !sel) && sh === state.model.B && row.cells) { const q = Core.parseNum(row.cells[Core.colIndex(cfg.budgetUsdCol || 'Q')]); if (q != null) return q * sh.sign; }
   const k = usd ? 1 / sh.factor : 1; // U$S/ha × hectáreas = U$S totales
   if (all && row.total != null) return row.total * sh.sign * k;
   let s = 0, any = false;
   for (const m of sel) { const v = row.months[m]; if (v != null) { s += v; any = true; } }
   return any || row.total == null ? s * sh.factor * sh.sign * k : 0;
 }
-function monthVal(row, sh, k, usd){ if (!row || !sh.ok) return null; const v = row.months[k]; return v == null ? 0 : v * sh.factor * sh.sign * (usd ? 1 / sh.factor : 1); }
+function monthVal(row, sh, k, usd){ if (!row || !sh.ok) return null; if (useRealHa(sh)) return realVal(row, [k], usd); const v = row.months[k]; return v == null ? 0 : v * sh.factor * sh.sign * (usd ? 1 / sh.factor : 1); }
 function itemVals(it, sel, all, usd){ const M = state.model; const b = val(it.b, M.B, sel, all, usd), r = val(it.r, M.R, sel, all, usd); return { b, r, d: (r ?? 0) - (b ?? 0), p: b ? ((r ?? 0) - b) / Math.abs(b) : null }; }
 const fv = (n, usd) => nf(n, usd ? 0 : 1);
 const fAxis = (v, usd) => !usd ? nf(v, 0) : Math.abs(v) >= 1e6 ? nf(v/1e6, 1) + ' M' : Math.abs(v) >= 1e3 ? nf(v/1e3, 0) + ' mil' : nf(v, 0);
@@ -639,10 +704,14 @@ function computeCards(sel, all){
   const notes = [];
   const HA = /\b(has?|hect\w*|sup\w*|sembrad\w*)\b/;
   const firstVal = (grids, test) => { for (const g of grids) { const f = Core.findInGrid(g, test).find(x => x.value != null); if (f) return f; } return null; };
-  const haO = firstVal([gB, gR], (n, rowTxt) => /olega/.test(n) && (HA.test(n) || HA.test(rowTxt)));
-  const haS = firstVal([gB, gR], (n, rowTxt) => /socied|aparcer|asociad/.test(n) && !/olega/.test(n) && (HA.test(n) || HA.test(rowTxt)));
-  const haTotRow = firstVal([gB, gR], n => /^(total )?(has|hectareas|superficie)( mani| total(es)?| sembradas?)?$/.test(n));
-  const haTot = haO || haS ? (haO?.value || 0) + (haS?.value || 0) : haTotRow?.value ?? null;
+  const H = M.haR;
+  const haO = H?.rows.hO || firstVal([gR, gB], (n, rowTxt) => /olega/.test(n) && (HA.test(n) || HA.test(rowTxt)));
+  const haS = H?.rows.hS || firstVal([gR, gB], (n, rowTxt) => /socied|aparcer|asociad/.test(n) && !/olega/.test(n) && (HA.test(n) || HA.test(rowTxt)));
+  const haTotRow = H?.rows.hT || firstVal([gB, gR], n => /^(total )?(has|hectareas|superficie)( mani| total(es)?| sembradas?)?$/.test(n));
+  const haTot = H ? H.total : (haO || haS ? (haO?.value || 0) + (haS?.value || 0) : haTotRow?.value ?? null);
+  const fromCF = x => x && H && Object.values(H.rows).includes(x) ? ' · Cash Flow' : (x ? ' · Presupuesto' : '');
+  const srcHa = x => x && H && Object.values(H.rows).includes(x) ? 'cf' : 'pp';
+  const haEst = M.haB || haTot; // hectáreas del presupuesto para las estimaciones (producción, ingreso)
   // rinde
   const rindes = Core.findInGrid(gB, n => /\brinde/.test(n)).filter(x => x.value != null);
   let rinde = rindes.find(x => /grano/.test(x.n)) || rindes[0] || null;
@@ -658,7 +727,7 @@ function computeCards(sel, all){
   // rinde en grano
   const rel = firstVal([gB], n => /relacion caja/.test(n));
   let rindeGrano = null, rgNote = '';
-  if (prod != null && haTot) { rindeGrano = prod / haTot * 10; rgNote = 'Producción grano ÷ hectáreas'; }
+  if (prod != null && haEst) { rindeGrano = prod / haEst * 10; rgNote = 'Producción grano ÷ hectáreas'; }
   else if (rindeQQ != null && rel) { rindeGrano = rindeQQ * rel.value; rgNote = `Rinde caja × relación caja/grano (${nf(rel.value, 4)})`; }
   if (rinde && /caja/.test(rinde.n)) rindeNote += rel ? ` · relación caja/grano ${nf(rel.value, 4)}` : '';
   // resultados del presupuesto
@@ -671,10 +740,17 @@ function computeCards(sel, all){
   const totR = state.model.rubros.reduce((a, it) => a + (val(it.r, M.R, sel, all) || 0), 0);
   const totBAll = state.model.rubros.reduce((a, it) => a + (val(it.b, M.B, null, true) || 0), 0);
   // ingreso y margen calculados cuando la planilla no los tiene
-  if (!ing && prod != null && precio && haTot) { ing = { v: prod * precio.value / haTot, label:'calc', calc:'Calculado: producción × precio ÷ hectáreas' }; }
-  if (!mn && ing && totBAll) {
+  // se trabaja con totales en U$S para no mezclar bases de hectáreas distintas
+  const costTotUSD = state.model.rubros.reduce((a, it) => a + (val(it.b, M.B, null, true, true) || 0), 0);
+  const ingTot = prod != null && precio ? prod * precio.value : null;
+  const fUSD = v => 'U$S ' + Math.round(v).toLocaleString('es-AR');
+  const fH = v => v.toLocaleString('es-AR', { maximumFractionDigits:2 });
+  if (!ing && ingTot != null && haEst) { ing = { v: ingTot / haEst, label:'calc', calc:`Calculado: ${fUSD(ingTot)} (producción × precio) ÷ ${fH(haEst)} ha` }; }
+  if (!mn && ingTot != null && haEst && costTotUSD) {
+    mn = { v: (ingTot - costTotUSD) / haEst, label:'calc', calc:`Calculado: (${fUSD(ingTot)} ingreso − ${fUSD(costTotUSD)} costo presupuestado) ÷ ${fH(haEst)} ha = ${fUSD(ingTot - costTotUSD)} en total` };
+    notes.push({ t:`La planilla no tiene una fila de margen neto: se calcula con totales, (ingreso estimado ${fUSD(ingTot)} − costo total presupuestado ${fUSD(costTotUSD)}) ÷ ${fH(haEst)} ha (hectáreas de la producción estimada). No incluye gastos de comercialización que no estén en el presupuesto.` });
+  } else if (!mn && ing && totBAll) {
     mn = { v: ing.v - totBAll, label:'calc', calc:'Calculado: ingreso estimado − costo presupuestado total' };
-    notes.push({ t:'La planilla no tiene una fila de margen neto: se calcula como ingreso estimado (producción × precio) − costo total presupuestado. No incluye gastos de comercialización que no estén en el presupuesto.' });
   }
   const src = x => x ? (x.calc || `Fila: "${x.label}"`) : '';
   const arr = findItem(/arrend/);
@@ -682,9 +758,9 @@ function computeCards(sel, all){
   const arrBAll = arr ? itemVals(arr, null, true).b : null;
   const C = (cond, c) => cond ? [c] : [];
   const cards = [
-    { t:'Hectáreas Olega', v: haO?.value, u:'ha', d:0, n: haO ? `Fila: "${haO.label}"` : '', req:true },
-    { t:'Hectáreas en sociedad', v: haS?.value, u:'ha', d:0, n: haS ? `Fila: "${haS.label}"` : '', req:true },
-    { t:'Hectáreas totales', v: haTot, u:'ha', d:0, n: haO || haS ? 'Olega + sociedad' : (haTotRow ? `Fila: "${haTotRow.label}"` : ''), extra:true },
+    { src: srcHa(haO), t:'Hectáreas Olega', v: haO?.value, u:'ha', d:'ha', n: haO ? `Fila: "${haO.label}"${fromCF(haO)}` : '', req:true },
+    { src: srcHa(haS), t:'Hectáreas en sociedad', v: haS?.value, u:'ha', d:'ha', n: haS ? `Fila: "${haS.label}"${fromCF(haS)}` : '', req:true },
+    { src: H ? 'cf' : 'pp', t:'Hectáreas totales', v: haTot, u:'ha', d:'ha', n: H && H.rows.hT ? `Fila: "${H.rows.hT.label}" · Cash Flow` : (haO || haS ? 'Olega + sociedad' : (haTotRow ? `Fila: "${haTotRow.label}"` : '')), extra:true },
     { t:'Producción maní grano estimada', v: prod, u:'tn', d:0, n: prodNote, req:true },
     { t: rinde && /caja/.test(rinde.n) ? 'Rinde estimado (caja)' : 'Rinde estimado', v: rindeQQ, u:'qq/ha', d:1, n: rindeNote, req:true },
     { t:'Rinde estimado (grano)', v: rindeGrano, u:'qq/ha', d:1, n: rgNote, extra:true },
@@ -697,8 +773,8 @@ function computeCards(sel, all){
     { t:'Ejecución del presupuesto anual', v: totBAll ? totR/totBAll*100 : null, u:'%', d:1, n: 'Costo real ÷ presupuesto total campaña', extra:true },
     { t:'Desvío real vs presupuesto', v: totR - totB, u:'U$S/ha', d:0, n: totB ? pf((totR - totB)/Math.abs(totB)) + (totR > totB ? ' · sobre presupuesto' : ' · bajo presupuesto') : '', extra:true, cls: sgn(totR - totB) },
     ...C(arrV, { t:'Arrendamiento real' + (all ? '' : ' (período)'), v: arrV?.r, u:'U$S/ha', d:0, n: arrBAll ? `${nf((arrV?.r || 0) / arrBAll * 100, 0)}% sobre presupuesto ${nf(arrBAll, 0)} U$S/ha` : 'Sin presupuesto de arrendamiento', extra:true }),
-    ...C(rindeGrano, { t:'Costo por tonelada de grano', v: totBAll / (rindeGrano/10), u:'U$S/tn', d:0, n:'Costo total presupuestado ÷ rinde grano', extra:true }),
-    ...C(precio && precio.value, { t:'Rinde de indiferencia (grano)', v: precio ? totBAll / precio.value * 10 : null, u:'qq/ha', d:1, n:'Rinde que cubre el costo presupuestado', extra:true }),
+    ...C(prod || rindeGrano, { t:'Costo por tonelada de grano', v: prod ? costTotUSD / prod : totBAll / (rindeGrano/10), u:'U$S/tn', d:0, n: prod ? `${fUSD(costTotUSD)} costo presupuestado ÷ ${Math.round(prod).toLocaleString('es-AR')} tn` : 'Costo total presupuestado ÷ rinde grano', extra:true }),
+    ...C(precio && precio.value, { t:'Rinde de indiferencia (grano)', v: precio ? (haEst && costTotUSD ? costTotUSD / precio.value / haEst * 10 : totBAll / precio.value * 10) : null, u:'qq/ha', d:1, n:'Rinde que cubre el costo presupuestado', extra:true }),
   ];
   for (const c of cards) if (c.req && c.v == null) notes.push({ miss:true, t:`No se encontró en la planilla: ${c.t}.` });
   if (!precio) notes.push({ t:'No se encontró el precio del maní (cards “Precio” y “Rinde de indiferencia” ocultas).' });
@@ -752,9 +828,10 @@ function render(){
   labs.filter(l => !l.it).forEach(l => notes.push({ miss:true, t:`No se encontró la labor “${l.name}” en ninguna de las dos hojas.` }));
   if (labs.some(l => !l.it)) { $('alertsList').innerHTML = notes.map(n => `<li class="${n.miss ? 'miss' : ''}">${esc(n.t)}</li>`).join(''); $('alerts').style.display = ''; $('alerts').open = true; }
 
-  const cardHtml = cards.map(c => c.v == null || !isFinite(c.v)
-    ? `<div class="card na ${c.extra ? 'extra' : ''}"><div class="t">${esc(c.t)}</div><div class="v">No encontrado</div><div class="n">No está en la planilla con un nombre reconocible</div></div>`
-    : `<div class="card ${c.extra ? 'extra' : ''}"><div class="t">${esc(c.t)}</div><div class="v ${c.cls || ''}">${nf(c.v, c.d)}<span class="u">${esc(c.u)}</span></div><div class="n">${esc(c.n)}</div></div>`).join('');
+  const srcOf = c => c.src || (/^(Costo real|Arrendamiento real)/.test(c.t) ? 'cf' : /^(Ejecución|Desvío)/.test(c.t) ? 'mix' : 'pp');
+  const cardHtml = `<div class="legend"><span><i style="background:var(--real)"></i>Dato del Cash Flow (real)</span><span><i style="background:var(--ppto)"></i>Dato del Presupuesto</span><span><i style="background:linear-gradient(var(--real) 50%,var(--ppto) 50%)"></i>Real vs presupuesto</span></div>` + cards.map(c => c.v == null || !isFinite(c.v)
+    ? `<div class="card na ${srcOf(c)}"><div class="t">${esc(c.t)}</div><div class="v">No encontrado</div><div class="n">No está en la planilla con un nombre reconocible</div></div>`
+    : `<div class="card ${srcOf(c)}"><div class="t">${esc(c.t)}</div><div class="v ${c.cls || ''}">${nf(c.v, c.d === 'ha' ? (Number.isInteger(Math.round(c.v*100)/100) ? 0 : 2) : c.d)}<span class="u">${esc(c.u)}</span></div><div class="n">${esc(c.n)}</div></div>`).join('');
 
   const U = state.unit === 'usd';
   const unitSeg = `<div class="seg unit"><button data-u="ha" class="${!U ? 'on' : ''}">U$S/ha</button><button data-u="usd" class="${U ? 'on' : ''}">U$S totales</button></div>`;
@@ -801,7 +878,7 @@ function render(){
     </div>
     <div class="panel full"><div class="ph"><h2>Costos reales vs presupuesto por rubro</h2><span class="hint">U$S/ha · desvío positivo = gasto por encima del presupuesto</span></div><div class="tablewrap">${rubroTable}</div></div>
     <div class="grid2">
-      <div class="panel"><div class="ph"><h2>Desvíos en las principales labores</h2><span class="hint">Real − presupuesto, ${uLbl(U)}</span>${unitSeg}</div><div class="chartbox"><canvas id="cLab"></canvas></div></div>
+      <div class="panel"><div class="ph"><h2>Principales labores: real vs presupuesto</h2><span class="hint">${uLbl(U)} · el desvío se ve al pasar el mouse</span>${unitSeg}</div><div class="chartbox"><canvas id="cLab"></canvas></div></div>
       <div class="panel"><div class="ph"><h2>Detalle de labores</h2><span class="hint">${uLbl(U)}</span>${unitSeg}</div>${laborTable}</div>
     </div>
     <div class="panel full"><div class="ph"><h2>Detalle de todos los rubros</h2><span class="hint">${uLbl(U)} · Click en un rubro para ver su composición · <a href="#" id="expAll">expandir todo</a></span>${unitSeg}</div>
@@ -837,8 +914,12 @@ function render(){
     { type:'line', label:'Presupuesto', data: sel.map(k => monthVal(arr.b, M.B, k, true)), borderColor:cP, backgroundColor:cP, borderWidth:2.5, pointRadius:4, tension:.25, order:1 } ] }, options: baseOpts({}, true) });
 
   const lf = labsU.filter(l => l.it);
-  mkChart('cLab', { type:'bar', data:{ labels: lf.map(l => l.name), datasets:[{ label:'Desvío', data: lf.map(l => l.d), backgroundColor: lf.map(l => l.d > 0 ? cBad : cGood), borderRadius:4 }] },
-    options: baseOpts({ plugins:{ legend:{ display:false }, tooltip:{ callbacks:{ label: c => `Desvío: ${fv(c.parsed.y, U)} ${uLbl(U)} (${pf(lf[c.dataIndex].p)})` } } } }, U) });
+  mkChart('cLab', { type:'bar', data:{ labels: lf.map(l => l.name), datasets:[
+    { label:'Real', data: lf.map(l => l.r), backgroundColor:cR, borderRadius:4 },
+    { label:'Presupuesto', data: lf.map(l => l.b), backgroundColor:cP, borderRadius:4 } ] },
+    options: baseOpts({ plugins:{ legend:{ position:'bottom', labels:{ usePointStyle:true, boxWidth:8 } }, tooltip:{ callbacks:{
+      label: c => `${c.dataset.label}: ${fv(c.parsed.y, U)} ${uLbl(U)}`,
+      footer: items => { const l = lf[items[0].dataIndex]; return `Desvío: ${fv(l.d, U)} ${uLbl(U)} (${pf(l.p)})`; } } } } }, U) });
 
   $('footer').innerHTML = `Fuente: ${esc(M.meta.label)} · Real: hoja “${esc(M.meta.rn || '—')}” (A:${esc(cfg.realLastCol)}) · Presupuesto: hoja “${esc(M.meta.bn || '—')}” (A:${esc(cfg.budgetLastCol)})` + (state.loadedAt ? ` · Última lectura ${state.loadedAt.toLocaleString('es-AR')}` : '') + (state.source === 'live' && +cfg.refreshMin ? ` · se actualiza cada ${cfg.refreshMin} min` : '');
 }

@@ -110,6 +110,10 @@ tr.child.hidden{display:none}
 .loading{display:flex;align-items:center;gap:10px;justify-content:center;padding:60px;color:var(--muted)}
 .spin{width:18px;height:18px;border:2px solid var(--border);border-top-color:var(--h3);border-radius:50%;animation:sp 1s linear infinite}
 @keyframes sp{to{transform:rotate(360deg)}}
+table.compact th,table.compact td{padding:8px 7px}
+table.compact .devcell{gap:6px}
+table.compact .devcell .track{width:56px}
+table.compact .devcell .num{min-width:52px}
 /* ---------- celular y tablet ---------- */
 .chiprow{display:flex;flex-wrap:wrap;gap:10px}
 .grid2>*{min-width:0}
@@ -473,7 +477,7 @@ if (typeof module !== 'undefined') module.exports = Core;
 const DEFAULTS = { sheetId:'1mDz8tjEzngy_GTOSJHsD5C6v0JRRfHyaltcdGWC2-HA', gid:'1975049921', realName:'Cash Flow MANI', budgetName:'Presupuesto anual Mani', realLastCol:'Q', budgetLastCol:'R', budgetUsdCol:'Q', leaseName:'Presupuesto Arrendamientos', leaseLastCol:'R', refreshMin:5 };
 const store = { get(k,d){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; }catch(e){ return d; } }, set(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} } };
 let cfg = Object.assign({}, DEFAULTS, store.get('mani_cfg', {}));
-let state = { model:null, selected:null, lineMode:'mensual', unit:'ha', source:'', loadedAt:null };
+let state = { model:null, selected:null, lineMode:'mensual', leaseMode:'mensual', unit:'ha', source:'', loadedAt:null };
 state.unit = (() => { try { return JSON.parse(localStorage.getItem('mani_unit')) || 'ha'; } catch(e) { return 'ha'; } })();
 let charts = {}; let timer = null;
 const $ = id => document.getElementById(id);
@@ -911,11 +915,11 @@ function render(){
 
   const U = state.unit === 'usd';
   const unitSeg = `<div class="seg unit"><button data-u="ha" class="${!U ? 'on' : ''}">U$S/ha</button><button data-u="usd" class="${U ? 'on' : ''}">U$S totales</button></div>`;
-  const barCell = (d, max, txt) => `<td class="${sgn(d)}"><span class="devcell"><span class="track"><span class="bar" style="width:${Math.max(2, Math.round(Math.abs(d||0)/max*80))}px;background:${d > 0 ? css('--bad') : css('--good')}"></span></span><span class="num">${txt}</span></span></td>`;
+  const barCell = (d, max, txt, px = 80) => `<td class="${sgn(d)}"><span class="devcell"><span class="track"><span class="bar" style="width:${Math.max(2, Math.round(Math.abs(d||0)/max*px))}px;background:${d > 0 ? css('--bad') : css('--good')}"></span></span><span class="num">${txt}</span></span></td>`;
   const maxAbs = Math.max(1e-9, ...rows.map(x => Math.abs(x.d || 0)));
-  const rubroTable = `<table><thead><tr><th>Rubro</th><th>Real</th><th>Presupuesto</th><th>Desvío U$S/ha</th><th>Desvío %</th><th>Ejecución</th></tr></thead><tbody>
+  const rubroTable = `<table class="compact"><thead><tr><th>Rubro</th><th>Real</th><th>Presup.</th><th>Desvío</th><th>Desvío %</th><th>Ejec.</th></tr></thead><tbody>
     ${rows.map(x => `<tr><td>${esc(x.it.label)}</td><td>${x.it.r ? nf(x.r) : '<span class="na-txt">no está</span>'}</td><td>${x.it.b ? nf(x.b) : '<span class="na-txt">no está</span>'}</td>
-      ${barCell(x.d, maxAbs, nf(x.d))}
+      ${barCell(x.d, maxAbs, nf(x.d), 52)}
       <td class="${sgn(x.d)}">${pf(x.p)}</td><td>${x.b ? nf((x.r||0)/x.b*100, 0) + '%' : '—'}</td></tr>`).join('')}
     <tr class="total"><td>Total costos</td><td>${nf(totR)}</td><td>${nf(totB)}</td><td class="${sgn(totR-totB)}">${nf(totR-totB)}</td><td class="${sgn(totR-totB)}">${totB ? pf((totR-totB)/Math.abs(totB)) : '—'}</td><td>${totB ? nf(totR/totB*100, 0) + '%' : '—'}</td></tr>
   </tbody></table>`;
@@ -929,11 +933,12 @@ function render(){
   const rowsU = M.rubros.map(it => ({ it, ...itemVals(it, sel, all, U) }));
   const totBU = rowsU.reduce((a, x) => a + (x.b || 0), 0), totRU = rowsU.reduce((a, x) => a + (x.r || 0), 0);
   const exP = (r, b) => b ? nf((r || 0) / b * 100, 0) + '%' : '—';
+  const maxDU = Math.max(1e-9, ...rowsU.map(x => Math.abs(x.d || 0)));
   let detail = '';
   rowsU.forEach((x, i) => {
     const has = x.it.children.length;
-    detail += `<tr class="${has ? 'parent' : ''}" data-i="${i}"><td>${has ? '<span class="caret">▸</span>' : '<span class="caret"></span>'}${esc(x.it.label)}</td><td>${x.it.r ? fv(x.r, U) : '—'}</td><td>${x.it.b ? fv(x.b, U) : '—'}</td><td class="${sgn(x.d)}">${fv(x.d, U)}</td><td class="${sgn(x.d)}">${pf(x.p)}</td><td>${exP(x.r, x.b)}</td></tr>`;
-    for (const c of x.it.children) { const v = itemVals(c, sel, all, U); detail += `<tr class="child hidden" data-p="${i}"><td>${esc(c.label)}</td><td>${c.r ? fv(v.r, U) : '—'}</td><td>${c.b ? fv(v.b, U) : '—'}</td><td class="${sgn(v.d)}">${fv(v.d, U)}</td><td class="${sgn(v.d)}">${pf(v.p)}</td><td>${exP(v.r, v.b)}</td></tr>`; }
+    detail += `<tr class="${has ? 'parent' : ''}" data-i="${i}"><td>${has ? '<span class="caret">▸</span>' : '<span class="caret"></span>'}${esc(x.it.label)}</td><td>${x.it.r ? fv(x.r, U) : '—'}</td><td>${x.it.b ? fv(x.b, U) : '—'}</td>${barCell(x.d, maxDU, fv(x.d, U))}<td class="${sgn(x.d)}">${pf(x.p)}</td><td>${exP(x.r, x.b)}</td></tr>`;
+    for (const c of x.it.children) { const v = itemVals(c, sel, all, U); detail += `<tr class="child hidden" data-p="${i}"><td>${esc(c.label)}</td><td>${c.r ? fv(v.r, U) : '—'}</td><td>${c.b ? fv(v.b, U) : '—'}</td>${barCell(v.d, maxDU, fv(v.d, U))}<td class="${sgn(v.d)}">${pf(v.p)}</td><td>${exP(v.r, v.b)}</td></tr>`; }
   });
   const openRows = new Set([...document.querySelectorAll('tr.parent.open')].map(tr => tr.dataset.i));
 
@@ -955,9 +960,13 @@ function render(){
       <div class="panel"><div class="ph"><h2>Pagos de arrendamiento por mes</h2><span class="hint">Valor arrendamiento · U$S totales · Barras: real · Línea: presupuesto anual</span></div>
         ${M.vaR || M.vaB ? '<div class="chartbox tall"><canvas id="cArr"></canvas></div>' : '<div class="empty">No se encontró la fila Valor arrendamiento en las hojas.</div>'}</div>
     </div>
-    <div class="panel full"><div class="ph"><h2>Valor arrendamiento: real vs Presupuesto Arrendamientos</h2><span class="hint">U$S totales · Barras: real (Cash Flow) · Línea: hoja Presupuesto Arrendamientos${leaseHint}</span></div>
-      ${M.vaL ? '<div class="chartbox tall"><canvas id="cLease"></canvas></div>' : `<div class="empty">No se pudo leer la fila Valor arrendamiento de la hoja “${esc(cfg.leaseName)}”. Revisá el nombre de la hoja en Configuración (⚙).</div>`}</div>
-    <div class="panel full"><div class="ph"><h2>Costos reales vs presupuesto por rubro</h2><span class="hint">U$S/ha · desvío positivo = gasto por encima del presupuesto</span></div><div class="tablewrap">${rubroTable}</div></div>
+    <div class="grid2">
+      <div class="panel"><div class="ph"><h2>Costos reales vs presupuesto por rubro</h2><span class="hint">U$S/ha · desvío positivo = gasto por encima del presupuesto</span></div><div class="tablewrap">${rubroTable}</div></div>
+      <div class="panel"><div class="ph"><h2>Valor arrendamiento: real vs Presupuesto Arrendamientos</h2>
+        <div class="seg"><button data-lm="mensual" class="${state.leaseMode==='mensual'?'on':''}">Mensual</button><button data-lm="acum" class="${state.leaseMode==='acum'?'on':''}">Acumulado</button></div>
+        <span class="hint" style="flex:1 1 100%">U$S totales · Barras: real (Cash Flow) · Línea: hoja Presupuesto Arrendamientos${leaseHint}</span></div>
+        ${M.vaL ? '<div class="chartbox tall"><canvas id="cLease"></canvas></div>' : `<div class="empty">No se pudo leer la fila Valor arrendamiento de la hoja “${esc(cfg.leaseName)}”. Revisá el nombre de la hoja en Configuración (⚙).</div>`}</div>
+    </div>
     <div class="grid2">
       <div class="panel"><div class="ph"><h2>Principales labores: real vs presupuesto</h2><span class="hint">${uLbl(U)} · tocá o pasá el mouse para ver el desvío</span>${unitSeg}</div><div class="chartbox"><canvas id="cLab"></canvas></div></div>
       <div class="panel"><div class="ph"><h2>Detalle de labores</h2><span class="hint">${uLbl(U)}</span>${unitSeg}</div><div class="tablewrap">${laborTable}</div></div>
@@ -971,6 +980,7 @@ function render(){
   document.querySelectorAll('tr.parent').forEach(tr => tr.onclick = () => { tr.classList.toggle('open'); document.querySelectorAll(`tr.child[data-p="${tr.dataset.i}"]`).forEach(c => c.classList.toggle('hidden', !tr.classList.contains('open'))); });
   const ea = $('expAll'); if (ea) ea.onclick = e => { e.preventDefault(); const open = !document.querySelector('tr.parent.open'); document.querySelectorAll('tr.parent').forEach(tr => tr.classList.toggle('open', open)); document.querySelectorAll('tr.child').forEach(c => c.classList.toggle('hidden', !open)); ea.textContent = open ? 'contraer todo' : 'expandir todo'; };
   document.querySelectorAll('.seg button[data-m]').forEach(b => b.onclick = () => { state.lineMode = b.dataset.m; render(); });
+  document.querySelectorAll('.seg button[data-lm]').forEach(b => b.onclick = () => { state.leaseMode = b.dataset.lm; render(); });
   document.querySelectorAll('.seg button[data-u]').forEach(b => b.onclick = () => { state.unit = b.dataset.u; store.set('mani_unit', state.unit); render(); });
 
   if (!M.rubros.length) return;
@@ -990,11 +1000,14 @@ function render(){
     { label:'Presupuesto', data: sorted.map(x => x.b), backgroundColor:cP, borderRadius:4 } ] },
     options: baseOpts({ indexAxis:'y', interaction:{ mode:'index', intersect:false, axis:'y' }, scales:{ x:{ grid:{ color:css('--grid') }, ticks:{ callback: v => fAxis(v, true), maxTicksLimit: isMobile() ? 4 : 8 } }, y:{ grid:{ display:false }, ticks:{ callback: function(v){ return shortLbl(this.getLabelForValue(v)); } } } } }, true) });
 
-  const leaseChart = (id, rowR, rowP, shP, lblP) => mkChart(id, { data:{ labels, datasets:[
-    { type:'bar', label:'Real', data: sel.map(k => rowR ? monthVal(rowR, M.R, k, true) : null), backgroundColor:cR, borderRadius:4, order:2 },
-    { type:'line', label:lblP, data: sel.map(k => rowP ? monthVal(rowP, shP, k, true) : null), borderColor:cP, backgroundColor:cP, borderWidth:2.5, pointRadius:4, tension:.25, order:1 } ] }, options: baseOpts({}, true) });
+  const accum = a => a.map((v, i) => v == null ? null : a.slice(0, i+1).reduce((s, z) => s + (z || 0), 0));
+  const leaseChart = (id, rowR, rowP, shP, lblP, acum) => { let dr = sel.map(k => rowR ? monthVal(rowR, M.R, k, true) : null), dp = sel.map(k => rowP ? monthVal(rowP, shP, k, true) : null);
+    if (acum) { dr = accum(dr); dp = accum(dp); }
+    mkChart(id, { data:{ labels, datasets:[
+    { type:'bar', label:'Real', data: dr, backgroundColor:cR, borderRadius:4, order:2 },
+    { type:'line', label:lblP, data: dp, borderColor:cP, backgroundColor:cP, borderWidth:2.5, pointRadius:4, tension:.25, order:1 } ] }, options: baseOpts({}, true) }); };
   if (M.vaR || M.vaB) leaseChart('cArr', M.vaR, M.vaB, M.B, 'Presupuesto');
-  if (M.vaL) leaseChart('cLease', M.vaR, M.vaL, M.L, 'Presupuesto Arrendamientos');
+  if (M.vaL) leaseChart('cLease', M.vaR, M.vaL, M.L, 'Presupuesto Arrendamientos', state.leaseMode === 'acum');
 
   const lf = labsU.filter(l => l.it);
   mkChart('cLab', { type:'bar', data:{ labels: lf.map(l => l.name), datasets:[

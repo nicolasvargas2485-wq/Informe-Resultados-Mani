@@ -209,6 +209,8 @@ tr.child.hidden{display:none}
       <div><label>Hoja de presupuesto</label><input id="cfgBud"></div>
       <div><label>Última columna</label><input id="cfgBudCol" maxlength="2"></div>
     </div>
+    <label>Hoja de presupuesto de arrendamientos</label>
+    <input id="cfgLease">
     <label>Actualización automática (minutos, 0 = apagada)</label>
     <input id="cfgRefresh" type="number" min="0">
     <div class="actions">
@@ -304,6 +306,8 @@ const Core = (() => {
       hr = best;
       const mcs = []; for (let c = 0; c < lastCol; c++) if (monthOf(grid[hr][c], true)) mcs.push(c);
       first = mcs[0]; last = mcs[mcs.length-1]; start = monthOf(grid[hr][first], true);
+      // el año sale de la campaña (los encabezados tipo "ago-26" a veces quedan guardados con otro año)
+      if (layout && layout.campYear) start = { m: start.m, y: start.m >= 6 ? layout.campYear : layout.campYear + 1 };
       for (let c = 0; c < first; c++) if (/anterior/.test(norm(grid[hr][c]))) antCol = c;
       // columna previa al primer mes ("Pagos anteriores" / "anteriores"): Google puede mandar el título vacío
       if (antCol < 0 && first - 1 >= 1) { const h0 = grid[hr][first-1]; if (h0 == null || h0 === '' || /anterior/.test(norm(h0))) antCol = first - 1; }
@@ -466,7 +470,7 @@ if (typeof module !== 'undefined') module.exports = Core;
 <!-- ====================== APLICACIÓN ====================== -->
 <script>
 (() => {
-const DEFAULTS = { sheetId:'1mDz8tjEzngy_GTOSJHsD5C6v0JRRfHyaltcdGWC2-HA', gid:'1975049921', realName:'Cash Flow MANI', budgetName:'Presupuesto anual Mani', realLastCol:'Q', budgetLastCol:'R', budgetUsdCol:'Q', refreshMin:5 };
+const DEFAULTS = { sheetId:'1mDz8tjEzngy_GTOSJHsD5C6v0JRRfHyaltcdGWC2-HA', gid:'1975049921', realName:'Cash Flow MANI', budgetName:'Presupuesto anual Mani', realLastCol:'Q', budgetLastCol:'R', budgetUsdCol:'Q', leaseName:'Presupuesto Arrendamientos', leaseLastCol:'R', refreshMin:5 };
 const store = { get(k,d){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; }catch(e){ return d; } }, set(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} } };
 let cfg = Object.assign({}, DEFAULTS, store.get('mani_cfg', {}));
 let state = { model:null, selected:null, lineMode:'mensual', unit:'ha', source:'', loadedAt:null };
@@ -529,7 +533,15 @@ async function loadFromWorkbook(wb, label){
   if (!rn) notes.push({ miss:true, t:`No se encontró la hoja "${cfg.realName}". Hojas disponibles: ${names.join(', ')}` });
   if (!bn) notes.push({ miss:true, t:`No se encontró la hoja "${cfg.budgetName}". Hojas disponibles: ${names.join(', ')}` });
   const rl = Core.colIndex(cfg.realLastCol), bl = Core.colIndex(cfg.budgetLastCol);
-  return buildModel(rn ? gridFromWs(wb.Sheets[rn], rl) : [], bn ? gridFromWs(wb.Sheets[bn], bl) : [], rl, bl, { rn, bn, label, notes });
+  const ln = pickSheet(names, cfg.leaseName, [/arrend/]);
+  const lg = ln && ln !== rn && ln !== bn ? gridFromWs(wb.Sheets[ln], Core.colIndex(cfg.leaseLastCol)) : null;
+  return buildModel(rn ? gridFromWs(wb.Sheets[rn], rl) : [], bn ? gridFromWs(wb.Sheets[bn], bl) : [], rl, bl, { rn, bn, label, notes, leaseGrid: isLeaseGrid(lg) ? lg : null, leaseName: ln || cfg.leaseName });
+}
+// hoja "Presupuesto Arrendamientos": se valida que sea esa hoja (si el nombre no existe, Google puede devolver otra)
+function isLeaseGrid(g){
+  if (!g || !g.length) return false;
+  const txt = g.slice(0, 120).flatMap(r => (r || []).filter(v => typeof v === 'string').map(v => Core.norm(v)));
+  return txt.some(t => /valor arrend/.test(t)) && !txt.some(t => /^(cash flow|presupuesto) campana/.test(t)) && !txt.some(t => /^total egresos$/.test(t));
 }
 function jsonpSheet(name, lastColLetter, range){
   return new Promise((resolve, reject) => {
@@ -561,14 +573,15 @@ async function loadLive(){
   try { // método principal: funciona abriendo el archivo con doble clic
     const [g1, g2, g3, b1, b2] = await Promise.all([jsonpSheet(cfg.realName, cfg.realLastCol), jsonpSheet(cfg.budgetName, cfg.budgetLastCol), jsonpSheet(cfg.realName, '', 'A93:B95').catch(() => null),
       jsonpSheet(cfg.realName, '', 'A2:B90').catch(() => null), jsonpSheet(cfg.budgetName, '', 'A2:B90').catch(() => null)]);
+    const [g4, b4] = await Promise.all([jsonpSheet(cfg.leaseName, cfg.leaseLastCol).catch(() => null), jsonpSheet(cfg.leaseName, '', 'A2:B90').catch(() => null)]);
     // columna B (Pagos anteriores / anteriores) pedida sola: así Google no descarta números por mezclarse con textos
     // se ubica cada valor por el nombre del rubro (columna A), no por número de fila: Google omite las filas vacías
     const lab = x => x && typeof x[0] === 'string' ? Core.norm(x[0]) : '';
     const mergeB = (g, col) => { if (!col) return; let ptr = 0;
       for (const row of col) { const L = lab(row), v = row && row[1]; if (!L || v == null || v === '') continue;
         for (let r = ptr; r < g.length; r++) if (lab(g[r]) === L) { if (g[r][1] == null || g[r][1] === '') g[r][1] = v; ptr = r + 1; break; } } };
-    mergeB(g1, b1); mergeB(g2, b2);
-    state.model = buildModel(g1, g2, Core.colIndex(cfg.realLastCol), Core.colIndex(cfg.budgetLastCol), { rn:cfg.realName, bn:cfg.budgetName, label:'Google Sheets (en vivo)', notes:[], haGrid: g3 });
+    mergeB(g1, b1); mergeB(g2, b2); if (g4) mergeB(g4, b4);
+    state.model = buildModel(g1, g2, Core.colIndex(cfg.realLastCol), Core.colIndex(cfg.budgetLastCol), { rn:cfg.realName, bn:cfg.budgetName, label:'Google Sheets (en vivo)', notes:[], haGrid: g3, leaseGrid: isLeaseGrid(g4) ? g4 : null, leaseName: cfg.leaseName });
     state.source = 'live'; state.loadedAt = new Date();
     setStatus('live', 'En vivo · ' + state.loadedAt.toLocaleTimeString('es-AR', { hour:'2-digit', minute:'2-digit' }));
     render(); return;
@@ -614,8 +627,9 @@ $('fileInput').onchange = async e => {
 
 /* ---------- modelo ---------- */
 const LAYOUT = { // ubicación estándar si no se pueden leer los encabezados (modo CSV)
-  real:   { headerRow:0, antCol:1, first:2, last:13, startM:7, startY:2026 },
-  budget: { headerRow:1, antCol:1, first:2, last:15, startM:7, startY:2026 } };
+  real:   { headerRow:0, antCol:1, first:2, last:13, startM:7, startY:2026, campYear:2026 },
+  budget: { headerRow:1, antCol:1, first:2, last:15, startM:7, startY:2026, campYear:2026 },
+  lease:  { headerRow:1, antCol:1, first:2, last:15, startM:7, startY:2026, campYear:2026 } };
 const ACR = new Set(['TPS','AQ','BPA','UATRE','IV','CTO','ADM','U$S']);
 const pretty = s => /[a-z]/.test(s) ? s : s.toLowerCase().replace(/(^|[\s(/])([a-záéíóúñ])/g, (m, a, b) => a + (a === '' ? b.toUpperCase() : b))
   .replace(/\b([a-z$]+)\b/gi, w => ACR.has(w.toUpperCase()) ? w.toUpperCase() : w).replace(/\brio\b/i, 'Río').replace(/^./, c => c.toUpperCase());
@@ -699,7 +713,20 @@ function buildModel(realGrid, budGrid, rl, bl, meta){
   const aR = antTot(R), aB = antTot(B), fU = v => v == null ? 'columna no encontrada' : 'U$S ' + Math.round(v).toLocaleString('es-AR');
   notes.push({ t:`Pagos anteriores leídos — Cash Flow: ${fU(aR)} · Presupuesto: ${fU(aB)}.` });
   if (aB && !aR) notes.push({ miss:true, t:'El Cash Flow no trajo valores en la columna de Pagos anteriores (B). Revisá que esas celdas tengan números y no texto.' });
-  return { R, B, months, rubros, notes, meta, haR, haB: haHit ? haHit.value : null };
+  // Valor arrendamiento: real (Cash Flow), presupuesto anual y hoja Presupuesto Arrendamientos
+  const VA = /^valor arrend/;
+  const vaR = R.rows.find(x => VA.test(x.n)) || null, vaB = B.rows.find(x => VA.test(x.n)) || null;
+  let L = null, vaL = null;
+  if (meta.leaseGrid) {
+    L = Core.parseSheet(meta.leaseGrid, Core.colIndex(cfg.leaseLastCol), LAYOUT.lease);
+    if (L.ok) { vaL = L.rows.find(x => VA.test(x.n)) || null; for (const m of L.months) if (!mk.has(m.key)) { mk.add(m.key); months.push(m); } }
+  }
+  if (!vaR) notes.push({ miss:true, t:'No se encontró la fila “Valor arrendamiento” en el Cash Flow.' });
+  if (!vaB) notes.push({ miss:true, t:'No se encontró la fila “Valor arrendamiento” en el Presupuesto anual.' });
+  if (!meta.leaseGrid) notes.push({ miss:true, t:`No se pudo leer la hoja “${meta.leaseName || cfg.leaseName}” (Presupuesto Arrendamientos).` });
+  else if (!vaL) notes.push({ miss:true, t:`No se encontró la fila “Valor arrendamiento” en la hoja “${meta.leaseName || cfg.leaseName}”.` });
+  else notes.push({ t:`Presupuesto Arrendamientos: fila “${vaL.label}”, ${L.months.length} columnas de meses (${L.months[0].label} a ${L.months[L.months.length-1].label}).` });
+  return { R, B, L, months, rubros, notes, meta, haR, haB: haHit ? haHit.value : null, vaR, vaB, vaL };
 }
 
 /* ---------- cálculos ---------- */
@@ -913,6 +940,9 @@ function render(){
   const arr = findItem(/arrend/);
   if (!arr) notes.push({ miss:true, t:'No se encontró el rubro Arrendamientos.' });
   const period = all ? 'campaña completa' : sel.length + ' mes(es)';
+  const sumK = (row, sh) => row && sh ? sel.reduce((a, k) => a + (monthVal(row, sh, k, true) || 0), 0) : 0;
+  const lsR = sumK(M.vaR, M.R), lsL = sumK(M.vaL, M.L);
+  const leaseHint = M.vaL ? ` · Real ${nf(lsR, 0)} · Presupuesto ${nf(lsL, 0)} · Ejecución ${lsL ? nf(lsR / lsL * 100, 0) + '%' : '—'}` : '';
 
   $('content').innerHTML = !M.rubros.length ? `<div class="cards">${cardHtml}</div><div class="panel empty">No se pudieron identificar rubros de costos en las hojas. Revisá los avisos de arriba.</div>` : `
     <div class="cards">${cardHtml}</div>
@@ -922,9 +952,11 @@ function render(){
       <div class="chartbox"><canvas id="cLine"></canvas></div></div>
     <div class="grid2">
       <div class="panel"><div class="ph"><h2>Real vs presupuesto por rubro</h2><span class="hint">U$S totales · ${period}</span></div><div class="chartbox tall"><canvas id="cComp"></canvas></div></div>
-      <div class="panel"><div class="ph"><h2>Pagos de arrendamiento por mes</h2><span class="hint">U$S totales · Barras: real · Línea: presupuesto</span></div>
-        ${arr ? '<div class="chartbox tall"><canvas id="cArr"></canvas></div>' : '<div class="empty">No se encontró el rubro Arrendamientos en las hojas.</div>'}</div>
+      <div class="panel"><div class="ph"><h2>Pagos de arrendamiento por mes</h2><span class="hint">Valor arrendamiento · U$S totales · Barras: real · Línea: presupuesto anual</span></div>
+        ${M.vaR || M.vaB ? '<div class="chartbox tall"><canvas id="cArr"></canvas></div>' : '<div class="empty">No se encontró la fila Valor arrendamiento en las hojas.</div>'}</div>
     </div>
+    <div class="panel full"><div class="ph"><h2>Valor arrendamiento: real vs Presupuesto Arrendamientos</h2><span class="hint">U$S totales · Barras: real (Cash Flow) · Línea: hoja Presupuesto Arrendamientos${leaseHint}</span></div>
+      ${M.vaL ? '<div class="chartbox tall"><canvas id="cLease"></canvas></div>' : `<div class="empty">No se pudo leer la fila Valor arrendamiento de la hoja “${esc(cfg.leaseName)}”. Revisá el nombre de la hoja en Configuración (⚙).</div>`}</div>
     <div class="panel full"><div class="ph"><h2>Costos reales vs presupuesto por rubro</h2><span class="hint">U$S/ha · desvío positivo = gasto por encima del presupuesto</span></div><div class="tablewrap">${rubroTable}</div></div>
     <div class="grid2">
       <div class="panel"><div class="ph"><h2>Principales labores: real vs presupuesto</h2><span class="hint">${uLbl(U)} · tocá o pasá el mouse para ver el desvío</span>${unitSeg}</div><div class="chartbox"><canvas id="cLab"></canvas></div></div>
@@ -958,9 +990,11 @@ function render(){
     { label:'Presupuesto', data: sorted.map(x => x.b), backgroundColor:cP, borderRadius:4 } ] },
     options: baseOpts({ indexAxis:'y', interaction:{ mode:'index', intersect:false, axis:'y' }, scales:{ x:{ grid:{ color:css('--grid') }, ticks:{ callback: v => fAxis(v, true), maxTicksLimit: isMobile() ? 4 : 8 } }, y:{ grid:{ display:false }, ticks:{ callback: function(v){ return shortLbl(this.getLabelForValue(v)); } } } } }, true) });
 
-  if (arr) mkChart('cArr', { data:{ labels, datasets:[
-    { type:'bar', label:'Real', data: sel.map(k => monthVal(arr.r, M.R, k, true)), backgroundColor:cR, borderRadius:4, order:2 },
-    { type:'line', label:'Presupuesto', data: sel.map(k => monthVal(arr.b, M.B, k, true)), borderColor:cP, backgroundColor:cP, borderWidth:2.5, pointRadius:4, tension:.25, order:1 } ] }, options: baseOpts({}, true) });
+  const leaseChart = (id, rowR, rowP, shP, lblP) => mkChart(id, { data:{ labels, datasets:[
+    { type:'bar', label:'Real', data: sel.map(k => rowR ? monthVal(rowR, M.R, k, true) : null), backgroundColor:cR, borderRadius:4, order:2 },
+    { type:'line', label:lblP, data: sel.map(k => rowP ? monthVal(rowP, shP, k, true) : null), borderColor:cP, backgroundColor:cP, borderWidth:2.5, pointRadius:4, tension:.25, order:1 } ] }, options: baseOpts({}, true) });
+  if (M.vaR || M.vaB) leaseChart('cArr', M.vaR, M.vaB, M.B, 'Presupuesto');
+  if (M.vaL) leaseChart('cLease', M.vaR, M.vaL, M.L, 'Presupuesto Arrendamientos');
 
   const lf = labsU.filter(l => l.it);
   mkChart('cLab', { type:'bar', data:{ labels: lf.map(l => l.name), datasets:[
@@ -974,13 +1008,13 @@ function render(){
 }
 
 /* ---------- configuración ---------- */
-function openCfg(){ $('cfgId').value = cfg.sheetId; $('cfgReal').value = cfg.realName; $('cfgBud').value = cfg.budgetName; $('cfgRealCol').value = cfg.realLastCol; $('cfgBudCol').value = cfg.budgetLastCol; $('cfgRefresh').value = cfg.refreshMin; $('modal').classList.add('show'); }
+function openCfg(){ $('cfgId').value = cfg.sheetId; $('cfgReal').value = cfg.realName; $('cfgBud').value = cfg.budgetName; $('cfgRealCol').value = cfg.realLastCol; $('cfgBudCol').value = cfg.budgetLastCol; $('cfgRefresh').value = cfg.refreshMin; $('cfgLease').value = cfg.leaseName || DEFAULTS.leaseName; $('modal').classList.add('show'); }
 $('btnSettings').onclick = openCfg;
 $('cfgCancel').onclick = () => $('modal').classList.remove('show');
 $('cfgReset').onclick = () => { cfg = Object.assign({}, DEFAULTS); store.set('mani_cfg', {}); openCfg(); };
 $('cfgSave').onclick = () => {
   let id = $('cfgId').value.trim(); const m = id.match(/\/d\/([a-zA-Z0-9_-]+)/); if (m) id = m[1];
-  cfg = Object.assign({}, cfg, { sheetId:id, realName:$('cfgReal').value.trim(), budgetName:$('cfgBud').value.trim(), realLastCol:$('cfgRealCol').value.trim().toUpperCase() || 'Q', budgetLastCol:$('cfgBudCol').value.trim().toUpperCase() || 'R', refreshMin: Math.max(0, +$('cfgRefresh').value || 0) });
+  cfg = Object.assign({}, cfg, { sheetId:id, realName:$('cfgReal').value.trim(), budgetName:$('cfgBud').value.trim(), realLastCol:$('cfgRealCol').value.trim().toUpperCase() || 'Q', budgetLastCol:$('cfgBudCol').value.trim().toUpperCase() || 'R', leaseName:$('cfgLease').value.trim() || DEFAULTS.leaseName, refreshMin: Math.max(0, +$('cfgRefresh').value || 0) });
   store.set('mani_cfg', cfg); $('modal').classList.remove('show'); start();
 };
 $('btnRefresh').onclick = () => loadLive();

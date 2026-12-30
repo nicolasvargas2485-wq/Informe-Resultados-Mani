@@ -93,6 +93,8 @@ tr.child.hidden{display:none}
 .bar{display:inline-block;height:8px;border-radius:4px;vertical-align:middle}
 .devcell{display:inline-flex;align-items:center;gap:10px}
 .devcell .track{width:84px;display:inline-flex;justify-content:flex-start}
+.devcell .track .bar{min-width:2px}
+.swipe{display:none;font-size:11px;color:var(--muted);text-align:right;margin:-2px 0 4px}
 .devcell .num{min-width:64px;text-align:right}
 .empty{padding:40px 10px;text-align:center;color:var(--muted)}
 .na-txt{color:var(--muted);font-style:italic}
@@ -156,7 +158,14 @@ table.compact .devcell .num{min-width:52px}
   thead th:first-child{background:var(--surface-2);z-index:2}
   tr.child td:first-child{padding-left:20px}
   .tablewrap{max-height:none;margin:0 -12px;padding:0 12px}
-  .devcell .track{width:44px}.devcell .num{min-width:48px}
+  .devcell,table.compact .devcell{gap:5px}
+  .devcell .track,table.compact .devcell .track{width:30px}
+  .devcell .num,table.compact .devcell .num{min-width:44px}
+  table.compact th,table.compact td{padding:7px 6px}
+  td:first-child,th:first-child{min-width:104px;max-width:140px}
+  table.compact th,table.compact td{font-size:11.5px}
+  table.compact thead th{font-size:10px}
+  .swipe{display:block}
   .alerts ul{font-size:12px;padding-left:16px}
   .modal .row{flex-direction:column;gap:0}
 }
@@ -915,7 +924,7 @@ function render(){
 
   const U = state.unit === 'usd';
   const unitSeg = `<div class="seg unit"><button data-u="ha" class="${!U ? 'on' : ''}">U$S/ha</button><button data-u="usd" class="${U ? 'on' : ''}">U$S totales</button></div>`;
-  const barCell = (d, max, txt, px = 80) => `<td class="${sgn(d)}"><span class="devcell"><span class="track"><span class="bar" style="width:${Math.max(2, Math.round(Math.abs(d||0)/max*px))}px;background:${d > 0 ? css('--bad') : css('--good')}"></span></span><span class="num">${txt}</span></span></td>`;
+  const barCell = (d, max, txt, px = 80) => `<td class="${sgn(d)}"><span class="devcell"><span class="track"><span class="bar" style="width:${Math.max(3, Math.round(Math.abs(d||0)/max*100))}%;background:${d > 0 ? css('--bad') : css('--good')}"></span></span><span class="num">${txt}</span></span></td>`;
   const maxAbs = Math.max(1e-9, ...rows.map(x => Math.abs(x.d || 0)));
   const rubroTable = `<table class="compact"><thead><tr><th>Rubro</th><th>Real</th><th>Presup.</th><th>Desvío</th><th>Desvío %</th><th>Ejec.</th></tr></thead><tbody>
     ${rows.map(x => `<tr><td>${esc(x.it.label)}</td><td>${x.it.r ? nf(x.r) : '<span class="na-txt">no está</span>'}</td><td>${x.it.b ? nf(x.b) : '<span class="na-txt">no está</span>'}</td>
@@ -961,7 +970,7 @@ function render(){
         ${M.vaR || M.vaB ? '<div class="chartbox tall"><canvas id="cArr"></canvas></div>' : '<div class="empty">No se encontró la fila Valor arrendamiento en las hojas.</div>'}</div>
     </div>
     <div class="grid2">
-      <div class="panel"><div class="ph"><h2>Costos reales vs presupuesto por rubro</h2><span class="hint">U$S/ha · desvío positivo = gasto por encima del presupuesto</span></div><div class="tablewrap">${rubroTable}</div></div>
+      <div class="panel"><div class="ph"><h2>Costos reales vs presupuesto por rubro</h2><span class="hint">U$S/ha · desvío positivo = gasto por encima del presupuesto</span></div><div class="swipe">deslizá la tabla →</div><div class="tablewrap">${rubroTable}</div></div>
       <div class="panel"><div class="ph"><h2>Valor arrendamiento: real vs Presupuesto Arrendamientos</h2>
         <div class="seg"><button data-lm="mensual" class="${state.leaseMode==='mensual'?'on':''}">Mensual</button><button data-lm="acum" class="${state.leaseMode==='acum'?'on':''}">Acumulado</button></div>
         <span class="hint" style="flex:1 1 100%">U$S totales · Barras: real (Cash Flow) · Línea: hoja Presupuesto Arrendamientos${leaseHint}</span></div>
@@ -969,10 +978,10 @@ function render(){
     </div>
     <div class="grid2">
       <div class="panel"><div class="ph"><h2>Principales labores: real vs presupuesto</h2><span class="hint">${uLbl(U)} · tocá o pasá el mouse para ver el desvío</span>${unitSeg}</div><div class="chartbox"><canvas id="cLab"></canvas></div></div>
-      <div class="panel"><div class="ph"><h2>Detalle de labores</h2><span class="hint">${uLbl(U)}</span>${unitSeg}</div><div class="tablewrap">${laborTable}</div></div>
+      <div class="panel"><div class="ph"><h2>Detalle de labores</h2><span class="hint">${uLbl(U)}</span>${unitSeg}</div><div class="swipe">deslizá la tabla →</div><div class="tablewrap">${laborTable}</div></div>
     </div>
     <div class="panel full"><div class="ph"><h2>Detalle de todos los rubros</h2><span class="hint">${uLbl(U)} · Click en un rubro para ver su composición · <a href="#" id="expAll">expandir todo</a></span>${unitSeg}</div>
-      <div class="tablewrap"><table><thead><tr><th>Rubro / concepto</th><th>Real</th><th>Presupuesto</th><th>Desvío ${uLbl(U)}</th><th>Desvío %</th><th>% Ejecución</th></tr></thead><tbody>${detail}
+      <div class="swipe">deslizá la tabla →</div><div class="tablewrap"><table class="compact"><thead><tr><th>Rubro / concepto</th><th>Real</th><th>Presup.</th><th>Desvío</th><th>Desvío %</th><th>Ejec.</th></tr></thead><tbody>${detail}
       <tr class="total"><td>Total costos</td><td>${fv(totRU, U)}</td><td>${fv(totBU, U)}</td><td class="${sgn(totRU-totBU)}">${fv(totRU-totBU, U)}</td><td class="${sgn(totRU-totBU)}">${totBU ? pf((totRU-totBU)/Math.abs(totBU)) : '—'}</td><td>${exP(totRU, totBU)}</td></tr></tbody></table></div></div>`;
 
   // interacción tablas

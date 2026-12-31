@@ -116,6 +116,10 @@ table.compact th,table.compact td{padding:8px 7px}
 table.compact .devcell{gap:6px}
 table.compact .devcell .track{width:56px}
 table.compact .devcell .num{min-width:52px}
+.selrow{display:flex;gap:10px;flex-wrap:wrap;margin-left:auto}
+.selrow label{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px}
+.selrow select{font:inherit;font-size:13px;color:var(--text);background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:5px 8px;max-width:240px}
+.selrow select:disabled{opacity:.5}
 /* ---------- celular y tablet ---------- */
 .chiprow{display:flex;flex-wrap:wrap;gap:10px}
 .grid2>*{min-width:0}
@@ -166,6 +170,9 @@ table.compact .devcell .num{min-width:52px}
   table.compact th,table.compact td{font-size:11.5px}
   table.compact thead th{font-size:10px}
   .swipe{display:block}
+  .selrow{margin-left:0;width:100%;flex-direction:column;gap:6px}
+  .selrow label{justify-content:space-between}
+  .selrow select{flex:1;max-width:none}
   .alerts ul{font-size:12px;padding-left:16px}
   .modal .row{flex-direction:column;gap:0}
 }
@@ -486,7 +493,8 @@ if (typeof module !== 'undefined') module.exports = Core;
 const DEFAULTS = { sheetId:'1mDz8tjEzngy_GTOSJHsD5C6v0JRRfHyaltcdGWC2-HA', gid:'1975049921', realName:'Cash Flow MANI', budgetName:'Presupuesto anual Mani', realLastCol:'Q', budgetLastCol:'R', budgetUsdCol:'Q', leaseName:'Presupuesto Arrendamientos', leaseLastCol:'R', refreshMin:5 };
 const store = { get(k,d){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; }catch(e){ return d; } }, set(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} } };
 let cfg = Object.assign({}, DEFAULTS, store.get('mani_cfg', {}));
-let state = { model:null, selected:null, lineMode:'mensual', leaseMode:'mensual', unit:'ha', source:'', loadedAt:null };
+let state = { model:null, selected:null, lineMode:'mensual', leaseMode:'mensual', rubMode:'mensual', rubSel:null, subSel:'', unit:'ha', source:'', loadedAt:null };
+(() => { try { const v = JSON.parse(localStorage.getItem('mani_rubsel')); if (v) { state.rubSel = v[0]; state.subSel = v[1] || ''; } } catch(e) {} })();
 state.unit = (() => { try { return JSON.parse(localStorage.getItem('mani_unit')) || 'ha'; } catch(e) { return 'ha'; } })();
 let charts = {}; let timer = null;
 const $ = id => document.getElementById(id);
@@ -954,8 +962,15 @@ function render(){
   const arr = findItem(/arrend/);
   if (!arr) notes.push({ miss:true, t:'No se encontró el rubro Arrendamientos.' });
   const period = all ? 'campaña completa' : sel.length + ' mes(es)';
+  let rubIdx = M.rubros.findIndex(it => it.label === state.rubSel); if (rubIdx < 0) rubIdx = 0;
+  const rubIt = M.rubros[rubIdx] || null;
+  if (rubIt && state.subSel !== '' && !rubIt.children[+state.subSel]) state.subSel = '';
+  const rubItem = rubIt ? (state.subSel !== '' ? rubIt.children[+state.subSel] : rubIt) : null;
+  const rubLbl = rubIt ? rubIt.label + (state.subSel !== '' ? ' › ' + rubItem.label : '') : '';
   const sumK = (row, sh) => row && sh ? sel.reduce((a, k) => a + (monthVal(row, sh, k, true) || 0), 0) : 0;
   const lsR = sumK(M.vaR, M.R), lsL = sumK(M.vaL, M.L);
+  const rsR = rubItem ? sumK(rubItem.r, M.R) : 0, rsB = rubItem ? sumK(rubItem.b, M.B) : 0;
+  const rubHint = rubItem ? ` · Real ${nf(rsR, 0)} · Presupuesto ${nf(rsB, 0)} · Ejecución ${rsB ? nf(rsR / rsB * 100, 0) + '%' : '—'}` + (!rubItem.r ? ' · no está en el Cash Flow' : '') + (!rubItem.b ? ' · no está en el presupuesto' : '') : '';
   const leaseHint = M.vaL ? ` · Real ${nf(lsR, 0)} · Presupuesto ${nf(lsL, 0)} · Ejecución ${lsL ? nf(lsR / lsL * 100, 0) + '%' : '—'}` : '';
 
   $('content').innerHTML = !M.rubros.length ? `<div class="cards">${cardHtml}</div><div class="panel empty">No se pudieron identificar rubros de costos en las hojas. Revisá los avisos de arriba.</div>` : `
@@ -964,6 +979,14 @@ function render(){
       <span class="hint">U$S totales</span>
       <div class="seg"><button data-m="mensual" class="${state.lineMode==='mensual'?'on':''}">Mensual</button><button data-m="acum" class="${state.lineMode==='acum'?'on':''}">Acumulado</button></div></div>
       <div class="chartbox"><canvas id="cLine"></canvas></div></div>
+    <div class="panel full"><div class="ph"><h2>Evolución mensual por rubro: real vs presupuesto</h2>
+      <div class="selrow">
+        <label>Rubro <select id="selRubro">${M.rubros.map((it, i) => `<option value="${i}" ${i === rubIdx ? 'selected' : ''}>${esc(it.label)}</option>`).join('')}</select></label>
+        <label>Subrubro <select id="selSub" ${rubIt && rubIt.children.length ? '' : 'disabled'}><option value="">Todos</option>${rubIt ? rubIt.children.map((c, j) => `<option value="${j}" ${String(j) === state.subSel ? 'selected' : ''}>${esc(c.label)}</option>`).join('') : ''}</select></label>
+      </div>
+      <div class="seg"><button data-rm="mensual" class="${state.rubMode==='mensual'?'on':''}">Mensual</button><button data-rm="acum" class="${state.rubMode==='acum'?'on':''}">Acumulado</button></div>
+      <span class="hint" style="flex:1 1 100%">U$S totales · ${esc(rubLbl)}${rubHint}</span></div>
+      <div class="chartbox"><canvas id="cRub"></canvas></div></div>
     <div class="grid2">
       <div class="panel"><div class="ph"><h2>Real vs presupuesto por rubro</h2><span class="hint">U$S totales · ${period}</span></div><div class="chartbox tall"><canvas id="cComp"></canvas></div></div>
       <div class="panel"><div class="ph"><h2>Pagos de arrendamiento por mes</h2><span class="hint">Valor arrendamiento · U$S totales · Barras: real · Línea: presupuesto anual</span></div>
@@ -990,6 +1013,10 @@ function render(){
   const ea = $('expAll'); if (ea) ea.onclick = e => { e.preventDefault(); const open = !document.querySelector('tr.parent.open'); document.querySelectorAll('tr.parent').forEach(tr => tr.classList.toggle('open', open)); document.querySelectorAll('tr.child').forEach(c => c.classList.toggle('hidden', !open)); ea.textContent = open ? 'contraer todo' : 'expandir todo'; };
   document.querySelectorAll('.seg button[data-m]').forEach(b => b.onclick = () => { state.lineMode = b.dataset.m; render(); });
   document.querySelectorAll('.seg button[data-lm]').forEach(b => b.onclick = () => { state.leaseMode = b.dataset.lm; render(); });
+  document.querySelectorAll('.seg button[data-rm]').forEach(b => b.onclick = () => { state.rubMode = b.dataset.rm; render(); });
+  const sR = $('selRubro'), sS = $('selSub');
+  if (sR) sR.onchange = () => { state.rubSel = M.rubros[+sR.value].label; state.subSel = ''; store.set('mani_rubsel', [state.rubSel, '']); render(); };
+  if (sS) sS.onchange = () => { state.subSel = sS.value; store.set('mani_rubsel', [state.rubSel || (rubIt && rubIt.label), state.subSel]); render(); };
   document.querySelectorAll('.seg button[data-u]').forEach(b => b.onclick = () => { state.unit = b.dataset.u; store.set('mani_unit', state.unit); render(); });
 
   if (!M.rubros.length) return;
@@ -1016,6 +1043,13 @@ function render(){
     { type:'bar', label:'Real', data: dr, backgroundColor:cR, borderRadius:4, order:2 },
     { type:'line', label:lblP, data: dp, borderColor:cP, backgroundColor:cP, borderWidth:2.5, pointRadius:4, tension:.25, order:1 } ] }, options: baseOpts({}, true) }); };
   if (M.vaR || M.vaB) leaseChart('cArr', M.vaR, M.vaB, M.B, 'Presupuesto');
+  if (rubItem) {
+    let rr = sel.map(k => rubItem.r ? monthVal(rubItem.r, M.R, k, true) : null), rb = sel.map(k => rubItem.b ? monthVal(rubItem.b, M.B, k, true) : null);
+    if (state.rubMode === 'acum') { rr = accum(rr); rb = accum(rb); }
+    mkChart('cRub', { type:'line', data:{ labels, datasets:[
+      { label:'Real', data:rr, borderColor:cR, backgroundColor:cR + '22', fill:true, tension:.3, borderWidth:2.5, pointRadius:3 },
+      { label:'Presupuesto', data:rb, borderColor:cP, borderDash:[6,4], tension:.3, borderWidth:2.5, pointRadius:3 } ] }, options: baseOpts({}, true) });
+  }
   if (M.vaL) leaseChart('cLease', M.vaR, M.vaL, M.L, 'Presupuesto Arrendamientos', state.leaseMode === 'acum');
 
   const lf = labsU.filter(l => l.it);
